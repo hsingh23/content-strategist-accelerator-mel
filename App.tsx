@@ -26,7 +26,7 @@ const App: React.FC = () => {
   }, []);
 
   const handleReset = async () => {
-    if (window.confirm("Are you sure? This will delete your business context.")) {
+    if (window.confirm("Are you sure? This will delete your business context and all saved strategies.")) {
       await clearData();
       setContext(null);
     }

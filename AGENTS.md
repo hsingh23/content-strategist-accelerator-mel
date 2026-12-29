@@ -13,7 +13,7 @@ npm run preview    # preview the production build
 
 `GEMINI_API_KEY` must be set in `.env.local` (gitignored) before `dev`/`build`. Without it, pages load but every AI call fails with "API Key is missing in process.env".
 
-There are no tests, no linter config, and no CI in this repo. The only automated verification is `npm run build` succeeding.
+`npm test` runs `node --test` over `services/*.test.mjs` (Node 22+, no install needed). There is no linter config and no CI.
 
 ## Architecture map
 
@@ -27,6 +27,7 @@ App.tsx               # HashRouter; loads context from IndexedDB on mount;
 constants.ts          # COURSE_KNOWLEDGE_BASE (curriculum as system prompt) + TOOLS registry
 types.ts              # BusinessContext, ToolCategory enum, ToolDef, GeneratedResult
 services/geminiService.ts   # generateText / streamText / generateSpeech (@google/genai)
+services/audio.ts           # base64 PCM16 -> AudioBuffer (TTS playback and voice roleplay)
 services/storageService.ts  # IndexedDB wrapper: CS_Accelerator_DB v1, stores 'context' & 'history'
 pages/ContextSetup.tsx      # brain-dump textarea -> Gemini JSON extraction -> saveContext
 pages/ContextView.tsx       # view/edit context; browse/delete generation history
@@ -42,7 +43,7 @@ components/ui/Button.tsx   # shared button with primary/secondary/outline/ghost 
 **Tool registry:** a tool is a `ToolDef { id, name, description, category, icon (lucide name), promptTemplate(ctx), systemInstruction, isVoice? }`. Adding a tool means appending one object to `TOOLS` — the Dashboard picks it up automatically (icon is resolved dynamically from `lucide-react`, falling back to `Box`). `isVoice: true` routes the generate button to `LivePricingSimulator` instead of text generation.
 
 **Voice paths (three distinct audio features — do not conflate):**
-1. TTS playback of a generated result — `generateSpeech` (`gemini-2.5-flash-preview-tts`, voice `Kore`), base64 PCM decoded via Web Audio.
+1. TTS playback of a generated result — `generateSpeech` (`gemini-2.5-flash-preview-tts`, voice `Kore`), headerless base64 PCM16, so it goes through `pcm16ToAudioBuffer`, not `decodeAudioData`.
 2. Live voice roleplay — `LivePricingSimulator` connects to the Gemini Live API (`gemini-2.5-flash-native-audio-preview-12-2025`, voice `Puck`): mic captured at 16 kHz, converted to base64 PCM16 via `ScriptProcessorNode`, model audio played back at 24 kHz with interrupt handling.
 3. No speech-to-text anywhere; the voice simulator is bidirectional audio only.
 
@@ -64,13 +65,12 @@ components/ui/Button.tsx   # shared button with primary/secondary/outline/ghost 
 - **TTS input is capped at 4000 chars** (`result.substring(0, 4000)`) — long results are silently truncated in audio only.
 - **`ScriptProcessorNode` is deprecated** but still used for mic capture in the voice simulator.
 - **`ContextView` "save edit" does `window.location.reload()`** to refresh app state — crude but intentional; a context edit doesn't propagate reactively.
-- **Default seed text:** `ContextSetup`'s textarea is pre-filled with a long description of an unrelated product (a bhajan/devotional-singing practice tool) — leftover prototyping default, not project content. Clear it before demoing.
 - **HashRouter** (paths like `/#/context`) — chosen so the SPA works from any static host without rewrite rules.
 - **`prose` classes need the Tailwind typography plugin**; it works here only because the CDN build includes it. A real Tailwind install would need `@tailwindcss/typography`.
 
 ## Verifying changes
 
-1. `npm run build` exits 0.
+1. `npm test` passes and `npm run build` exits 0.
 2. `npm run dev`, open http://localhost:3000:
    - no context: you land on `/context`; submit the brain-dump (needs a valid API key) and get routed to the Dashboard;
    - pick a non-voice tool (e.g. High-Ticket Offer Builder), generate, refine, copy, export;

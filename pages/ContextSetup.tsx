@@ -10,11 +10,9 @@ interface ContextSetupProps {
   setContext: (ctx: BusinessContext) => void;
 }
 
-const DEFAULT_DESCRIPTION = `I am selling a tool that is basically Bhajan's helper and Bhajan is a devotional song the target niche is the different devotional singing communities and my clients are the organizers who create these group chats where lyrics and audio is shared and the offer is a way to basically help people like learn all the songs together and they can have like an instrumental backing track that they can sing along and they have like tools to show the lyrics and they have tools to like have everything in one place where they can have like uh tan pura and tabla in the background as they're singing to help them along with the backing track and they have all kinds of you know ways to adjust their pitch and you know they can see you know how they're singing they can transpose the backing track etc so it basically is a tool that helps them all do these things the target price point is like I don't know help me figure out what that is I think it's probably like 30 bucks per seat biggest current cycle is figuring out the right personas and doing market research`;
-
 const ContextSetup: React.FC<ContextSetupProps> = ({ setContext }) => {
   const navigate = useNavigate();
-  const [description, setDescription] = useState(DEFAULT_DESCRIPTION);
+  const [description, setDescription] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

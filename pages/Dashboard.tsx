@@ -3,6 +3,7 @@ import { TOOLS } from '../constants';
 import { ToolDef, ToolCategory, BusinessContext, GeneratedResult } from '../types';
 import { streamText, generateSpeech } from '../services/geminiService';
 import { saveResult, getHistory } from '../services/storageService';
+import { pcm16ToAudioBuffer } from '../services/audio';
 import { Button } from '../components/ui/Button';
 import * as Icons from 'lucide-react';
 import MarkdownRenderer from '../components/MarkdownRenderer';
@@ -10,17 +11,6 @@ import LivePricingSimulator from '../components/LivePricingSimulator';
 
 interface DashboardProps {
   context: BusinessContext;
-}
-
-// Audio Helper
-function decode(base64: string) {
-  const binaryString = atob(base64);
-  const len = binaryString.length;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    bytes[i] = binaryString.charCodeAt(i);
-  }
-  return bytes;
 }
 
 const Dashboard: React.FC<DashboardProps> = ({ context }) => {
@@ -42,6 +32,9 @@ const Dashboard: React.FC<DashboardProps> = ({ context }) => {
   // Refinement State
   const [refinementInput, setRefinementInput] = useState('');
   const resultEndRef = useRef<HTMLDivElement>(null);
+
+  // Identifies the generation shown on screen; switching tools leaves the old one to finish unseen
+  const currentRun = useRef(0);
 
   // Load history on mount
   useEffect(() => {
@@ -70,6 +63,8 @@ const Dashboard: React.FC<DashboardProps> = ({ context }) => {
 
   const handleToolClick = (tool: ToolDef) => {
     stopAudio();
+    currentRun.current++;
+    setIsGenerating(false);
     setSelectedTool(tool);
     setResult(null);
     setRefinementInput('');
@@ -92,6 +87,8 @@ const Dashboard: React.FC<DashboardProps> = ({ context }) => {
       return;
     }
 
+    const run = ++currentRun.current;
+    const isShown = () => run === currentRun.current;
     setIsGenerating(true);
     setIsCopied(false);
     
@@ -120,7 +117,7 @@ const Dashboard: React.FC<DashboardProps> = ({ context }) => {
         'gemini-3-flash-preview',
         prompt,
         systemInstruction,
-        (chunk) => setResult(chunk)
+        (chunk) => { if (isShown()) setResult(chunk); }
       );
       
       // Save to local history automatically
@@ -134,12 +131,12 @@ const Dashboard: React.FC<DashboardProps> = ({ context }) => {
       // Refresh history list
       await loadHistory();
       
-      setRefinementInput(''); // Clear input after success
+      if (isShown()) setRefinementInput(''); // Clear input after success
       
     } catch (e) {
-      setResult(prev => (prev || "") + "\n\n[Error generating response. Please check API key.]");
+      if (isShown()) setResult(prev => (prev || "") + "\n\n[Error generating response. Please check API key.]");
     } finally {
-      setIsGenerating(false);
+      if (isShown()) setIsGenerating(false);
     }
   };
 
@@ -189,11 +186,8 @@ const Dashboard: React.FC<DashboardProps> = ({ context }) => {
         audioContextRef.current = new AudioCtx();
       }
       
-      const audioData = decode(base64Audio);
-      const audioBuffer = await audioContextRef.current.decodeAudioData(audioData.buffer);
-      
       const source = audioContextRef.current.createBufferSource();
-      source.buffer = audioBuffer;
+      source.buffer = pcm16ToAudioBuffer(base64Audio, audioContextRef.current);
       source.connect(audioContextRef.current.destination);
       source.onended = () => setIsPlaying(false);
       
