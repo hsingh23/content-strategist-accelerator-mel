@@ -22,10 +22,11 @@ export const generateText = async (
       }
     });
     
-    return response.text || "No response generated.";
+    if (!response.text) throw new Error("No response generated");
+    return response.text;
   } catch (error) {
     console.error("Gemini API Error:", error);
-    return "Error generating content. Please check your API key and try again.";
+    throw error;
   }
 };
 
@@ -54,6 +55,7 @@ export const streamText = async (
         onChunk(fullText);
       }
     }
+    if (!fullText) throw new Error("No response generated");
     return fullText;
   } catch (error) {
     console.error("Gemini Stream Error:", error);

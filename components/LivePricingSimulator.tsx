@@ -3,51 +3,12 @@ import { GoogleGenAI, LiveServerMessage, Modality } from '@google/genai';
 import { Button } from './ui/Button';
 import { Mic, MicOff, Volume2, XCircle } from 'lucide-react';
 import { ToolDef } from '../types';
+import { GEMINI_SAMPLE_RATE, pcm16ToAudioBuffer } from '../services/audio';
 
 interface LivePricingSimulatorProps {
   apiKey: string;
   tool: ToolDef;
   onClose: () => void;
-}
-
-// Helper for PCM creation
-const createBlob = (data: Float32Array): Blob => {
-  const l = data.length;
-  const int16 = new Int16Array(l);
-  for (let i = 0; i < l; i++) {
-    int16[i] = data[i] * 32768;
-  }
-  return new Blob([int16], { type: 'audio/pcm' });
-};
-
-// Helper for Audio Decoding
-async function decodeAudioData(
-  data: Uint8Array,
-  ctx: AudioContext,
-  sampleRate: number,
-  numChannels: number,
-): Promise<AudioBuffer> {
-  const dataInt16 = new Int16Array(data.buffer);
-  const frameCount = dataInt16.length / numChannels;
-  const buffer = ctx.createBuffer(numChannels, frameCount, sampleRate);
-
-  for (let channel = 0; channel < numChannels; channel++) {
-    const channelData = buffer.getChannelData(channel);
-    for (let i = 0; i < frameCount; i++) {
-      channelData[i] = dataInt16[i * numChannels + channel] / 32768.0;
-    }
-  }
-  return buffer;
-}
-
-function decode(base64: string) {
-  const binaryString = atob(base64);
-  const len = binaryString.length;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    bytes[i] = binaryString.charCodeAt(i);
-  }
-  return bytes;
 }
 
 const LivePricingSimulator: React.FC<LivePricingSimulatorProps> = ({ apiKey, tool, onClose }) => {
@@ -101,13 +62,14 @@ const LivePricingSimulator: React.FC<LivePricingSimulatorProps> = ({ apiKey, too
         try { s.stop(); } catch(e) {}
     });
     sources.current.clear();
+    nextStartTime.current = 0; // the next session gets a new clock
     
     setIsActive(false);
     setStatus('idle');
   };
 
   const startSession = async () => {
-    if (isActive) return; // Prevent double start
+    if (isActive || status === 'connecting') return; // Prevent double start
     setStatus('connecting');
     
     try {
@@ -116,20 +78,25 @@ const LivePricingSimulator: React.FC<LivePricingSimulatorProps> = ({ apiKey, too
       // Initialize Audio Contexts
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       inputAudioContext.current = new AudioCtx({sampleRate: 16000});
-      outputAudioContext.current = new AudioCtx({sampleRate: 24000});
+      outputAudioContext.current = new AudioCtx({sampleRate: GEMINI_SAMPLE_RATE});
       
       inputNode.current = inputAudioContext.current.createGain();
       outputNode.current = outputAudioContext.current.createGain();
       outputNode.current.connect(outputAudioContext.current.destination);
 
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (inputAudioContext.current.state === 'closed') { // modal was closed during the permission prompt
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
 
-      const sp = ai.live.connect({
+      let opened = false;
+      const sp: Promise<any> = ai.live.connect({
         model: 'gemini-2.5-flash-native-audio-preview-12-2025',
         callbacks: {
           onopen: () => {
-            console.log("Live Session Open");
+            opened = true;
             setStatus('connected');
             setIsActive(true);
             
@@ -168,7 +135,7 @@ const LivePricingSimulator: React.FC<LivePricingSimulatorProps> = ({ apiKey, too
             source.connect(processor);
             processor.connect(inputAudioContext.current.destination);
           },
-          onmessage: async (message: LiveServerMessage) => {
+          onmessage: (message: LiveServerMessage) => {
             // Handle Audio Out
             const base64Audio = message.serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
             if (base64Audio && outputAudioContext.current && outputNode.current) {
@@ -176,12 +143,7 @@ const LivePricingSimulator: React.FC<LivePricingSimulatorProps> = ({ apiKey, too
                 nextStartTime.current = Math.max(nextStartTime.current, ctx.currentTime);
                 
                 try {
-                    const audioBuffer = await decodeAudioData(
-                        decode(base64Audio),
-                        ctx,
-                        24000,
-                        1
-                    );
+                    const audioBuffer = pcm16ToAudioBuffer(base64Audio, ctx);
                     
                     const source = ctx.createBufferSource();
                     source.buffer = audioBuffer;
@@ -208,11 +170,14 @@ const LivePricingSimulator: React.FC<LivePricingSimulatorProps> = ({ apiKey, too
           },
           onerror: (e) => {
             console.error("Live API Error", e);
+            if (sessionPromise.current !== sp) return;
+            stopSession();
             setStatus('error');
           },
           onclose: () => {
-            console.log("Session Closed");
-            setIsActive(false);
+            if (sessionPromise.current !== sp) return;
+            stopSession();
+            setStatus(opened ? 'idle' : 'error');
           }
         },
         config: {
@@ -228,9 +193,9 @@ const LivePricingSimulator: React.FC<LivePricingSimulatorProps> = ({ apiKey, too
 
     } catch (err) {
       console.error("Setup Error", err);
-      setStatus('error');
       // If setup failed, ensure we clean up any partial state
       stopSession(); 
+      setStatus('error');
     }
   };
 
@@ -259,7 +224,7 @@ const LivePricingSimulator: React.FC<LivePricingSimulatorProps> = ({ apiKey, too
 
         <div className="flex gap-4">
           {!isActive ? (
-            <Button onClick={startSession} variant="primary" className="w-32">
+            <Button onClick={startSession} disabled={status === 'connecting'} variant="primary" className="w-32">
               <Mic className="mr-2" size={18} /> Start
             </Button>
           ) : (
